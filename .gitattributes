@@ -1,0 +1,25 @@
+# 1. ĐÍCH DANH ENGINE STOCKFISH (Bắt toàn bộ file trong StreamingAssets bất kể đuôi mở rộng)
+**/Assets/StreamingAssets/**stockfish* filter=lfs diff=lfs merge=lfs -text
+**/Assets/StreamingAssets/**/*.exe filter=lfs diff=lfs merge=lfs -text
+
+# 2. FILE CHẠY VÀ THƯ VIỆN NHỊ PHÂN NẶNG
+*.exe filter=lfs diff=lfs merge=lfs -text
+*.dll filter=lfs diff=lfs merge=lfs -text
+*.so filter=lfs diff=lfs merge=lfs -text
+*.dylib filter=lfs diff=lfs merge=lfs -text
+
+# 3. MODEL 3D VÀ HOẠT HỌA (Quân cờ, bàn cờ 3D)
+*.fbx filter=lfs diff=lfs merge=lfs -text
+*.obj filter=lfs diff=lfs merge=lfs -text
+*.max filter=lfs diff=lfs merge=lfs -text
+*.blend filter=lfs diff=lfs merge=lfs -text
+
+# 4. ĐỒ HỌA THÔ NẶNG (Tránh đưa PNG/JPG nhỏ vào để không bị chậm Git)
+*.psd filter=lfs diff=lfs merge=lfs -text
+*.tga filter=lfs diff=lfs merge=lfs -text
+*.tif filter=lfs diff=lfs merge=lfs -text
+
+# 5. ĐỊNH DẠNG ÂM THANH (Nhạc nền, tiếng đặt quân cờ)
+*.wav filter=lfs diff=lfs merge=lfs -text
+*.mp3 filter=lfs diff=lfs merge=lfs -text
+*.ogg filter=lfs diff=lfs merge=lfs -text
