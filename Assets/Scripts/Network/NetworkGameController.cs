@@ -4,23 +4,31 @@ using UnityEngine;
 
 public class NetworkGameController : NetworkBehaviour
 {
+    [Header("Gameplay Service")]
+    [SerializeField] private MonoBehaviour gameplayServiceBehaviour;
+
+    private IGameplayService gameService;
+
+    public event Action<GameStartData> OnGameStarted;
     public event Action<ChessMoveData> OnMoveApplied;
     public event Action<PendingCaptureData> OnBattleStarted;
     public event Action<BattleResolveData> OnBattleResolved;
     public event Action<PlayerSide> OnTurnChanged;
     public event Action<GameOverData> OnGameOver;
-    public event Action<GameStartData> OnGameStarted;
 
-    [SerializeField] private MonoBehaviour gameplayServiceBehaviour;
-    private IGameplayService gameService;
+    private bool hasGameStarted;
 
     private ulong whiteClientId;
     private ulong blackClientId;
 
     private PendingCaptureData pendingCapture;
+    private bool hasPendingCapture;
 
     private BattleChoice attackerChoice = BattleChoice.None;
     private BattleChoice defenderChoice = BattleChoice.None;
+
+    private bool hasAttackerChosen;
+    private bool hasDefenderChosen;
 
     public NetworkVariable<PlayerSide> CurrentTurn = new NetworkVariable<PlayerSide>(
         PlayerSide.White,
@@ -47,7 +55,9 @@ public class NetworkGameController : NetworkBehaviour
             return;
 
         NetworkManager.Singleton.OnClientConnectedCallback += HandleClientConnected;
+        NetworkManager.Singleton.OnClientDisconnectCallback += HandleClientDisconnected;
 
+        TryStartGameIfReady();
     }
 
     public override void OnNetworkDespawn()
@@ -55,10 +65,11 @@ public class NetworkGameController : NetworkBehaviour
         if (!IsServer)
             return;
 
-        if (NetworkManager.Singleton != null)
-        {
-            NetworkManager.Singleton.OnClientConnectedCallback -= HandleClientConnected;
-        }
+        if (NetworkManager.Singleton == null)
+            return;
+
+        NetworkManager.Singleton.OnClientConnectedCallback -= HandleClientConnected;
+        NetworkManager.Singleton.OnClientDisconnectCallback -= HandleClientDisconnected;
     }
 
     private bool TryResolveGameplayService()
@@ -76,7 +87,7 @@ public class NetworkGameController : NetworkBehaviour
 
         if (gameService == null)
         {
-            Debug.LogError("[NetworkGameController] Assigned object does not implement IGameplayService.");
+            Debug.LogError("[NetworkGameController] Assigned Gameplay Service does not implement IGameplayService.");
             return false;
         }
 
@@ -86,18 +97,88 @@ public class NetworkGameController : NetworkBehaviour
 
     private void HandleClientConnected(ulong clientId)
     {
+        Debug.Log($"[NetworkGameController] Client connected: {clientId}");
+
+        TryStartGameIfReady();
+    }
+
+    private void HandleClientDisconnected(ulong clientId)
+    {
+        Debug.Log($"[NetworkGameController] Client disconnected: {clientId}");
+
         if (!IsServer)
             return;
 
-        if (NetworkManager.Singleton.ConnectedClientsIds.Count < 2)
+        if (!hasGameStarted)
+        {
+            Debug.Log("[NetworkGameController] Disconnect ignored. Game has not started yet.");
             return;
+        }
+
+        if (State.Value == MatchState.GameOver)
+        {
+            Debug.Log("[NetworkGameController] Disconnect ignored. Game is already over.");
+            return;
+        }
+
+        if (clientId == whiteClientId)
+        {
+            Debug.Log("[NetworkGameController] White disconnected. Black wins.");
+            ForceGameOver(GameResult.BlackWin, PieceColor.Black);
+            return;
+        }
+
+        if (clientId == blackClientId)
+        {
+            Debug.Log("[NetworkGameController] Black disconnected. White wins.");
+            ForceGameOver(GameResult.WhiteWin, PieceColor.White);
+            return;
+        }
+
+        Debug.Log("[NetworkGameController] Disconnected client was not White or Black. Ignored.");
+    }
+
+    private void TryStartGameIfReady()
+    {
+        if (!IsServer)
+            return;
+
+        if (hasGameStarted)
+        {
+            Debug.Log("[NetworkGameController] TryStartGameIfReady ignored. Game already started.");
+            return;
+        }
+
+        if (NetworkManager.Singleton == null)
+        {
+            Debug.LogError("[NetworkGameController] Cannot start game. NetworkManager is null.");
+            return;
+        }
+
+        int connectedCount = NetworkManager.Singleton.ConnectedClientsIds.Count;
+
+        if (connectedCount < 2)
+        {
+            Debug.Log($"[NetworkGameController] Waiting for players. Connected={connectedCount}/2");
+            return;
+        }
 
         AssignPlayersAndStartGame();
     }
 
     private void AssignPlayersAndStartGame()
     {
-        whiteClientId = NetworkManager.Singleton.LocalClientId;
+        if (!TryResolveGameplayService())
+            return;
+
+        if (hasGameStarted)
+        {
+            Debug.Log("[NetworkGameController] AssignPlayersAndStartGame ignored. Game already started.");
+            return;
+        }
+
+        whiteClientId = NetworkManager.ServerClientId;
+        blackClientId = ulong.MaxValue;
 
         foreach (ulong id in NetworkManager.Singleton.ConnectedClientsIds)
         {
@@ -108,20 +189,48 @@ public class NetworkGameController : NetworkBehaviour
             }
         }
 
+        if (blackClientId == ulong.MaxValue)
+        {
+            Debug.LogError("[NetworkGameController] Cannot start game. Black client was not found.");
+            return;
+        }
+
+        hasGameStarted = true;
+
         CurrentTurn.Value = PlayerSide.White;
         State.Value = MatchState.ChessTurn;
 
-        StartGameClientRpc(new GameStartData(whiteClientId, blackClientId));
+        GameStartData startData = new GameStartData(whiteClientId, blackClientId);
+
+        Debug.Log(
+            $"[NetworkGameController] Game started. " +
+            $"White={whiteClientId}, Black={blackClientId}, Turn={CurrentTurn.Value}"
+        );
+
+        StartGameClientRpc(startData);
         TurnChangedClientRpc(CurrentTurn.Value);
     }
 
     public void TryMove(BoardPosition from, BoardPosition to)
     {
-        RequestMoveServerRpc(new ChessMoveData(from, to));
+        if (!IsSpawned)
+        {
+            Debug.LogWarning("[NetworkGameController] TryMove ignored. NetworkGameController is not spawned.");
+            return;
+        }
+
+        ChessMoveData move = new ChessMoveData(from, to);
+        RequestMoveServerRpc(move);
     }
 
     public void SubmitBattleChoice(BattleChoice choice)
     {
+        if (!IsSpawned)
+        {
+            Debug.LogWarning("[NetworkGameController] SubmitBattleChoice ignored. NetworkGameController is not spawned.");
+            return;
+        }
+
         SubmitBattleChoiceServerRpc(choice);
     }
 
@@ -135,40 +244,65 @@ public class NetworkGameController : NetworkBehaviour
 
         ulong senderId = rpcParams.Receive.SenderClientId;
 
-        Debug.Log($"[NetworkGameController] RequestMoveServerRpc from {senderId}: {move.From.X},{move.From.Y} -> {move.To.X},{move.To.Y}");
+        Debug.Log(
+            $"[NetworkGameController] RequestMove from Client={senderId}, " +
+            $"Move=({move.From.X},{move.From.Y}) -> ({move.To.X},{move.To.Y}), " +
+            $"State={State.Value}, Turn={CurrentTurn.Value}"
+        );
+
+        if (!hasGameStarted)
+        {
+            Debug.LogWarning("[NetworkGameController] Reject move. Reason=GameNotStarted.");
+            return;
+        }
 
         if (State.Value != MatchState.ChessTurn)
         {
-            Debug.Log($"[NetworkGameController] Reject move. State={State.Value}");
+            Debug.LogWarning(
+                $"[NetworkGameController] Reject move. Reason=WrongState, " +
+                $"CurrentState={State.Value}, RequiredState={MatchState.ChessTurn}"
+            );
             return;
         }
 
         if (!move.IsValid())
         {
-            Debug.Log("[NetworkGameController] Reject move. Invalid move.");
+            Debug.LogWarning(
+                $"[NetworkGameController] Reject move. Reason=InvalidMove, " +
+                $"From=({move.From.X},{move.From.Y}), To=({move.To.X},{move.To.Y})"
+            );
             return;
         }
 
         if (!IsPlayerTurn(senderId))
         {
-            Debug.Log($"[NetworkGameController] Reject move. Not player's turn. Sender={senderId}, Turn={CurrentTurn.Value}");
+            Debug.LogWarning(
+                $"[NetworkGameController] Reject move. Reason=NotPlayerTurn, " +
+                $"Sender={senderId}, Turn={CurrentTurn.Value}, " +
+                $"WhiteClient={whiteClientId}, BlackClient={blackClientId}"
+            );
             return;
         }
 
         if (!gameService.IsLegalMove(move))
         {
-            Debug.Log("[NetworkGameController] Reject move. Illegal move.");
+            Debug.LogWarning(
+                $"[NetworkGameController] Reject move. Reason=IllegalMoveByGameplay, " +
+                $"From=({move.From.X},{move.From.Y}), To=({move.To.X},{move.To.Y})"
+            );
             return;
         }
 
         if (gameService.IsCaptureMove(move))
         {
+            Debug.Log("[NetworkGameController] Move accepted as capture move. Starting battle.");
             StartCaptureBattle(move);
             return;
         }
 
-        gameService.ApplyNormalMove(move);
+        Debug.Log("[NetworkGameController] Move accepted as normal move.");
 
+        gameService.ApplyNormalMove(move);
         ApplyMoveClientRpc(move);
 
         FinishTurnOrGame();
@@ -176,12 +310,28 @@ public class NetworkGameController : NetworkBehaviour
 
     private void StartCaptureBattle(ChessMoveData move)
     {
+        if (!TryResolveGameplayService())
+            return;
+
         pendingCapture = gameService.CreatePendingCapture(move);
+        hasPendingCapture = true;
 
         attackerChoice = BattleChoice.None;
         defenderChoice = BattleChoice.None;
 
+        hasAttackerChosen = false;
+        hasDefenderChosen = false;
+
         State.Value = MatchState.BattleInput;
+
+        Debug.Log(
+            $"[NetworkGameController] Battle started. " +
+            $"Move=({move.From.X},{move.From.Y}) -> ({move.To.X},{move.To.Y}), " +
+            $"AttackerPiece={pendingCapture.AttackerPieceId}, " +
+            $"DefenderPiece={pendingCapture.DefenderPieceId}, " +
+            $"AttackerColor={pendingCapture.AttackerColor}, " +
+            $"DefenderColor={pendingCapture.DefenderColor}"
+        );
 
         StartBattleClientRpc(pendingCapture);
     }
@@ -193,33 +343,84 @@ public class NetworkGameController : NetworkBehaviour
     {
         ulong senderId = rpcParams.Receive.SenderClientId;
 
-        if (State.Value != MatchState.BattleInput)
+        Debug.Log(
+            $"[NetworkGameController] SubmitBattleChoice from Client={senderId}, " +
+            $"Choice={choice}, State={State.Value}"
+        );
+
+        if (!hasGameStarted)
+        {
+            Debug.LogWarning("[NetworkGameController] Reject battle choice. Reason=GameNotStarted.");
             return;
+        }
+
+        if (State.Value != MatchState.BattleInput)
+        {
+            Debug.LogWarning(
+                $"[NetworkGameController] Reject battle choice. Reason=WrongState, " +
+                $"CurrentState={State.Value}, RequiredState={MatchState.BattleInput}"
+            );
+            return;
+        }
+
+        if (!hasPendingCapture)
+        {
+            Debug.LogWarning("[NetworkGameController] Reject battle choice. Reason=NoPendingCapture.");
+            return;
+        }
 
         if (choice != BattleChoice.Left && choice != BattleChoice.Right)
-            return;
-
-        if (IsAttacker(senderId))
         {
-            if (attackerChoice != BattleChoice.None)
+            Debug.LogWarning($"[NetworkGameController] Reject battle choice. Reason=InvalidChoice, Choice={choice}");
+            return;
+        }
+
+        bool isAttacker = IsAttacker(senderId);
+        bool isDefender = IsDefender(senderId);
+
+        if (!isAttacker && !isDefender)
+        {
+            Debug.LogWarning(
+                $"[NetworkGameController] Reject battle choice. Reason=SenderNotInBattle, " +
+                $"Sender={senderId}, WhiteClient={whiteClientId}, BlackClient={blackClientId}"
+            );
+            return;
+        }
+
+        if (isAttacker)
+        {
+            if (hasAttackerChosen)
+            {
+                Debug.LogWarning(
+                    $"[NetworkGameController] Reject battle choice. Reason=AttackerAlreadyChosen, " +
+                    $"Sender={senderId}, OldChoice={attackerChoice}, NewChoice={choice}"
+                );
                 return;
+            }
 
             attackerChoice = choice;
+            hasAttackerChosen = true;
+
+            Debug.Log($"[NetworkGameController] Attacker choice accepted. Choice={choice}");
         }
-        else if (IsDefender(senderId))
+        else if (isDefender)
         {
-            if (defenderChoice != BattleChoice.None)
+            if (hasDefenderChosen)
+            {
+                Debug.LogWarning(
+                    $"[NetworkGameController] Reject battle choice. Reason=DefenderAlreadyChosen, " +
+                    $"Sender={senderId}, OldChoice={defenderChoice}, NewChoice={choice}"
+                );
                 return;
+            }
 
             defenderChoice = choice;
-        }
-        else
-        {
-            return;
+            hasDefenderChosen = true;
+
+            Debug.Log($"[NetworkGameController] Defender choice accepted. Choice={choice}");
         }
 
-        if (attackerChoice != BattleChoice.None &&
-            defenderChoice != BattleChoice.None)
+        if (hasAttackerChosen && hasDefenderChosen)
         {
             ResolveBattle();
         }
@@ -227,14 +428,49 @@ public class NetworkGameController : NetworkBehaviour
 
     private void ResolveBattle()
     {
+        if (!TryResolveGameplayService())
+            return;
+
+        if (!hasPendingCapture)
+        {
+            Debug.LogWarning("[NetworkGameController] ResolveBattle ignored. No pending capture.");
+            return;
+        }
+
+        if (!hasAttackerChosen || !hasDefenderChosen)
+        {
+            Debug.LogWarning(
+                $"[NetworkGameController] ResolveBattle ignored. Choices incomplete. " +
+                $"AttackerChosen={hasAttackerChosen}, DefenderChosen={hasDefenderChosen}"
+            );
+            return;
+        }
+
         BattleResult result = BattleResolver.Resolve(attackerChoice, defenderChoice);
+
+        Debug.Log(
+            $"[NetworkGameController] ResolveBattle. " +
+            $"AttackerChoice={attackerChoice}, DefenderChoice={defenderChoice}, Result={result}"
+        );
 
         if (result == BattleResult.Hit)
         {
+            Debug.Log("[NetworkGameController] Battle result is Hit. Applying capture move.");
             gameService.ApplyCaptureMove(pendingCapture.Move);
         }
+        else if (result == BattleResult.Block)
+        {
+            Debug.Log("[NetworkGameController] Battle result is Block. Board remains unchanged.");
+        }
+        else
+        {
+            Debug.LogWarning("[NetworkGameController] Battle result is None. Battle will be cleared.");
+            ClearPendingBattle();
+            State.Value = MatchState.ChessTurn;
+            return;
+        }
 
-        var resolveData = new BattleResolveData(
+        BattleResolveData resolveData = new BattleResolveData(
             pendingCapture.Move,
             pendingCapture.AttackerPieceId,
             pendingCapture.DefenderPieceId,
@@ -245,69 +481,125 @@ public class NetworkGameController : NetworkBehaviour
 
         ResolveBattleClientRpc(resolveData);
 
-        pendingCapture = default;
-        attackerChoice = BattleChoice.None;
-        defenderChoice = BattleChoice.None;
+        ClearPendingBattle();
 
         FinishTurnOrGame();
     }
 
+    private void ClearPendingBattle()
+    {
+        pendingCapture = default;
+        hasPendingCapture = false;
+
+        attackerChoice = BattleChoice.None;
+        defenderChoice = BattleChoice.None;
+
+        hasAttackerChosen = false;
+        hasDefenderChosen = false;
+    }
+
     private void FinishTurnOrGame()
     {
+        if (!TryResolveGameplayService())
+            return;
+
         if (gameService.IsCheckmate(out GameOverData gameOverData))
         {
             State.Value = MatchState.GameOver;
+
+            Debug.Log($"[NetworkGameController] Game over by checkmate. Result={gameOverData.Result}");
+
             GameOverClientRpc(gameOverData);
             return;
         }
 
         gameService.SwitchTurn();
 
-        CurrentTurn.Value = CurrentTurn.Value == PlayerSide.White
-            ? PlayerSide.Black
-            : PlayerSide.White;
-
+        CurrentTurn.Value = ConvertPieceColorToPlayerSide(gameService.CurrentTurnColor);
         State.Value = MatchState.ChessTurn;
 
+        Debug.Log($"[NetworkGameController] Turn changed. NewTurn={CurrentTurn.Value}");
+
         TurnChangedClientRpc(CurrentTurn.Value);
+    }
+
+    private void ForceGameOver(GameResult result, PieceColor winnerColor)
+    {
+        State.Value = MatchState.GameOver;
+
+        ClearPendingBattle();
+
+        GameOverData gameOverData = new GameOverData(
+            result,
+            winnerColor,
+            0
+        );
+
+        GameOverClientRpc(gameOverData);
     }
 
     [ClientRpc]
     private void StartGameClientRpc(GameStartData data)
     {
-        Debug.Log($"[NetworkGameController] Game Started. White={data.WhiteClientId}, Black={data.BlackClientId}, Local={NetworkManager.Singleton.LocalClientId}");
+        Debug.Log(
+            $"[NetworkGameController] StartGameClientRpc. " +
+            $"White={data.WhiteClientId}, Black={data.BlackClientId}, " +
+            $"Local={NetworkManager.Singleton.LocalClientId}"
+        );
+
         OnGameStarted?.Invoke(data);
     }
 
     [ClientRpc]
     private void ApplyMoveClientRpc(ChessMoveData move)
     {
-        Debug.Log($"[NetworkGameController] ApplyMoveClientRpc: {move.From.X},{move.From.Y} -> {move.To.X},{move.To.Y}");
+        Debug.Log(
+            $"[NetworkGameController] ApplyMoveClientRpc. " +
+            $"Move=({move.From.X},{move.From.Y}) -> ({move.To.X},{move.To.Y})"
+        );
+
         OnMoveApplied?.Invoke(move);
     }
 
     [ClientRpc]
     private void StartBattleClientRpc(PendingCaptureData data)
     {
+        Debug.Log(
+            $"[NetworkGameController] StartBattleClientRpc. " +
+            $"AttackerPiece={data.AttackerPieceId}, DefenderPiece={data.DefenderPieceId}, " +
+            $"AttackerColor={data.AttackerColor}, DefenderColor={data.DefenderColor}"
+        );
+
         OnBattleStarted?.Invoke(data);
     }
 
     [ClientRpc]
     private void ResolveBattleClientRpc(BattleResolveData data)
     {
+        Debug.Log(
+            $"[NetworkGameController] ResolveBattleClientRpc. " +
+            $"AttackerChoice={data.AttackerChoice}, DefenderChoice={data.DefenderChoice}, Result={data.Result}"
+        );
+
         OnBattleResolved?.Invoke(data);
     }
 
     [ClientRpc]
     private void TurnChangedClientRpc(PlayerSide side)
     {
-        Debug.Log($"[NetworkGameController] TurnChangedClientRpc: {side}");
+        Debug.Log($"[NetworkGameController] TurnChangedClientRpc. Turn={side}");
+
         OnTurnChanged?.Invoke(side);
     }
 
     [ClientRpc]
     private void GameOverClientRpc(GameOverData data)
     {
+        Debug.Log(
+            $"[NetworkGameController] GameOverClientRpc. " +
+            $"Result={data.Result}, WinnerColor={data.WinnerColor}, CheckmatedKingId={data.CheckmatedKingId}"
+        );
+
         OnGameOver?.Invoke(data);
     }
 
@@ -324,19 +616,19 @@ public class NetworkGameController : NetworkBehaviour
 
     private bool IsAttacker(ulong clientId)
     {
-        PlayerSide attackerSide = pendingCapture.AttackerColor == PieceColor.White
-            ? PlayerSide.White
-            : PlayerSide.Black;
+        if (!hasPendingCapture)
+            return false;
 
+        PlayerSide attackerSide = ConvertPieceColorToPlayerSide(pendingCapture.AttackerColor);
         return GetClientSide(clientId) == attackerSide;
     }
 
     private bool IsDefender(ulong clientId)
     {
-        PlayerSide defenderSide = pendingCapture.DefenderColor == PieceColor.White
-            ? PlayerSide.White
-            : PlayerSide.Black;
+        if (!hasPendingCapture)
+            return false;
 
+        PlayerSide defenderSide = ConvertPieceColorToPlayerSide(pendingCapture.DefenderColor);
         return GetClientSide(clientId) == defenderSide;
     }
 
@@ -346,6 +638,17 @@ public class NetworkGameController : NetworkBehaviour
             return PlayerSide.White;
 
         if (clientId == blackClientId)
+            return PlayerSide.Black;
+
+        return PlayerSide.None;
+    }
+
+    private PlayerSide ConvertPieceColorToPlayerSide(PieceColor color)
+    {
+        if (color == PieceColor.White)
+            return PlayerSide.White;
+
+        if (color == PieceColor.Black)
             return PlayerSide.Black;
 
         return PlayerSide.None;
