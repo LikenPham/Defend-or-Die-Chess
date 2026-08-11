@@ -11,31 +11,16 @@ public class ChessMoveValidator
 
     public bool IsLegalMove(ChessMoveData move, PieceColor currentTurn)
     {
-        if (!move.IsValid())
+        if (!IsLegalMoveWithoutTurnCheck(move))
             return false;
 
-        if (move.From.X == move.To.X && move.From.Y == move.To.Y)
+        PieceData? piece =
+            board.GetPieceAt(move.From);
+
+        if (!piece.HasValue)
             return false;
 
-        PieceData? pieceNullable = board.GetPieceAt(move.From);
-
-        if (!pieceNullable.HasValue)
-            return false;
-
-        PieceData piece = pieceNullable.Value;
-
-        if (!piece.IsAlive)
-            return false;
-
-        if (piece.Color != currentTurn)
-            return false;
-
-        PieceData? targetNullable = board.GetPieceAt(move.To);
-
-        if (targetNullable.HasValue && targetNullable.Value.Color == piece.Color)
-            return false;
-
-        return IsValidByPieceRule(piece, move.From, move.To);
+        return piece.Value.Color == currentTurn;
     }
 
     public bool IsCaptureMove(ChessMoveData move)
@@ -135,5 +120,38 @@ public class ChessMoveValidator
         }
 
         return true;
+    }
+    public bool IsLegalMoveWithoutTurnCheck(ChessMoveData move)
+    {
+        if (!move.IsValid())
+            return false;
+
+        if (move.From.X == move.To.X &&
+            move.From.Y == move.To.Y)
+            return false;
+
+        PieceData? pieceNullable =
+            board.GetPieceAt(move.From);
+
+        if (!pieceNullable.HasValue)
+            return false;
+
+        PieceData piece = pieceNullable.Value;
+
+        if (!piece.IsAlive)
+            return false;
+
+        PieceData? targetNullable =
+            board.GetPieceAt(move.To);
+
+        if (targetNullable.HasValue &&
+            targetNullable.Value.Color == piece.Color)
+            return false;
+
+        return IsValidByPieceRule(
+            piece,
+            move.From,
+            move.To
+        );
     }
 }
