@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Threading.Tasks;
+using Unity.Netcode;
 using Unity.Services.Authentication;
 using Unity.Services.Core;
 using Unity.Services.Multiplayer;
@@ -7,6 +8,9 @@ using UnityEngine;
 
 public sealed class MultiplayerSessionManager : MonoBehaviour
 {
+    [SerializeField]
+    private NetworkGameController networkGameController;
+
     public event Action<string> OnJoinCodeCreated;
     public event Action<string> OnStatusChanged;
     public event Action<string> OnError;
@@ -23,6 +27,29 @@ public sealed class MultiplayerSessionManager : MonoBehaviour
     public string CurrentJoinCode =>
         ActiveSession != null ? ActiveSession.Code : string.Empty;
 
+    public void DebugNetworkStatus(string label)
+    {
+        if (NetworkManager.Singleton == null)
+        {
+            Debug.Log($"[TEST] {label} | NetworkManager = NULL");
+            return;
+        }
+
+        Debug.Log(
+            $"[TEST] {label} | " +
+            $"LocalClientId={NetworkManager.Singleton.LocalClientId} | " +
+            $"IsServer={NetworkManager.Singleton.IsServer} | " +
+            $"IsClient={NetworkManager.Singleton.IsClient} | " +
+            $"IsConnectedClient={NetworkManager.Singleton.IsConnectedClient} | " +
+            $"HasActiveSession={HasActiveSession} | " +
+            $"JoinCode={CurrentJoinCode}"
+        );
+    }
+
+    public void TestNetworkStatus()
+    {
+        DebugNetworkStatus("MANUAL TEST");
+    }
     /// <summary>
     /// Khởi tạo Unity Gaming Services và đăng nhập ẩn danh.
     /// </summary>
@@ -99,6 +126,8 @@ public sealed class MultiplayerSessionManager : MonoBehaviour
 
             ActiveSession =
                 await MultiplayerService.Instance.CreateSessionAsync(options);
+
+            networkGameController?.BeginSessionConnected();
 
             string joinCode = ActiveSession.Code;
 
@@ -178,6 +207,10 @@ public sealed class MultiplayerSessionManager : MonoBehaviour
                 await MultiplayerService.Instance
                     .JoinSessionByCodeAsync(joinCode);
 
+            networkGameController?.BeginSessionConnected();
+
+            DebugNetworkStatus("AFTER JOIN");
+
             Debug.Log(
                 $"[MultiplayerSessionManager] Joined room. " +
                 $"SessionId={ActiveSession.Id}, JoinCode={ActiveSession.Code}"
@@ -236,7 +269,29 @@ public sealed class MultiplayerSessionManager : MonoBehaviour
         {
             ReportStatus("Đang rời phòng...");
 
+            Debug.Log(
+    "[MultiplayerSessionManager] BEFORE LeaveAsync | " +
+    $"LocalClientId={NetworkManager.Singleton.LocalClientId} | " +
+    $"IsServer={NetworkManager.Singleton.IsServer} | " +
+    $"IsClient={NetworkManager.Singleton.IsClient} | " +
+    $"SessionId={ActiveSession.Id} | " +
+    $"SessionCode={ActiveSession.Code}"
+);
+
+            if (NetworkManager.Singleton.IsServer)
+            {
+                networkGameController?.HandleLocalLeave();
+            }
+            networkGameController?.BeginSessionLeave();
+
             await ActiveSession.LeaveAsync();
+
+            Debug.Log(
+    "[MultiplayerSessionManager] AFTER LeaveAsync | " +
+    $"LocalClientId={NetworkManager.Singleton.LocalClientId} | " +
+    $"IsServer={NetworkManager.Singleton.IsServer} | " +
+    $"IsClient={NetworkManager.Singleton.IsClient}"
+);
 
             ActiveSession = null;
 

@@ -2,10 +2,11 @@
 using Unity.Netcode;
 using UnityEngine;
 
-public class NetworkGameController : NetworkBehaviour
+public class NetworkGameController : NetworkBehaviour, IGameInput
 {
     [Header("Gameplay Service")]
     [SerializeField] private MonoBehaviour gameplayServiceBehaviour;
+    [SerializeField] private MultiplayerSessionManager sessionManager;
 
     private IGameplayService gameService;
 
@@ -23,6 +24,7 @@ public class NetworkGameController : NetworkBehaviour
 
     private PendingCaptureData pendingCapture;
     private bool hasPendingCapture;
+    private bool isLeavingSession;
 
     private BattleChoice attackerChoice = BattleChoice.None;
     private BattleChoice defenderChoice = BattleChoice.None;
@@ -47,12 +49,78 @@ public class NetworkGameController : NetworkBehaviour
         TryResolveGameplayService();
     }
 
+    private void OnEnable()
+    {
+        if (sessionManager != null)
+        {
+            sessionManager.OnSessionLeft += HandleSessionLeft;
+        }
+    }
+
+    private void OnDisable()
+    {
+        if (sessionManager != null)
+        {
+            sessionManager.OnSessionLeft -= HandleSessionLeft;
+        }
+    }
+
+    public void BeginSessionLeave()
+    {
+        isLeavingSession = true;
+
+        Debug.Log(
+            "[NetworkGameController] Session leave started. " +
+            "Disconnect callbacks will be ignored."
+        );
+    }
+
+    public void HandleLocalLeave()
+    {
+        if (!IsServer)
+            return;
+
+        if (!hasGameStarted)
+            return;
+
+        if (State.Value == MatchState.GameOver)
+            return;
+
+        ulong localClientId = NetworkManager.Singleton.LocalClientId;
+
+        if (localClientId == whiteClientId)
+        {
+            Debug.Log(
+                "[NetworkGameController] White is leaving. Black wins."
+            );
+
+            ForceGameOver(
+                GameResult.BlackWin,
+                PieceColor.Black
+            );
+        }
+    }
+
+    private void HandleSessionLeft()
+    {
+        Debug.Log(
+            "[NetworkGameController] Session left. " +
+            "Resetting match state."
+        );
+
+        ResetMatchState();
+    }
+
     public override void OnNetworkSpawn()
     {
         TryResolveGameplayService();
 
         if (!IsServer)
             return;
+
+        Debug.Log("[NetworkGameController] OnNetworkSpawn -> resetting match state.");
+
+        ResetMatchState();
 
         NetworkManager.Singleton.OnClientConnectedCallback += HandleClientConnected;
         NetworkManager.Singleton.OnClientDisconnectCallback += HandleClientDisconnected;
@@ -62,14 +130,16 @@ public class NetworkGameController : NetworkBehaviour
 
     public override void OnNetworkDespawn()
     {
-        if (!IsServer)
-            return;
-
         if (NetworkManager.Singleton == null)
             return;
 
-        NetworkManager.Singleton.OnClientConnectedCallback -= HandleClientConnected;
-        NetworkManager.Singleton.OnClientDisconnectCallback -= HandleClientDisconnected;
+        if (NetworkManager.Singleton != null && IsServer)
+        {
+            NetworkManager.Singleton.OnClientConnectedCallback -= HandleClientConnected;
+            NetworkManager.Singleton.OnClientDisconnectCallback -= HandleClientDisconnected;
+        }
+
+        ResetMatchState();
     }
 
     private bool TryResolveGameplayService()
@@ -97,17 +167,48 @@ public class NetworkGameController : NetworkBehaviour
 
     private void HandleClientConnected(ulong clientId)
     {
-        Debug.Log($"[NetworkGameController] Client connected: {clientId}");
+        int count = NetworkManager.Singleton.ConnectedClientsIds.Count;
+
+        Debug.Log(
+        $"[NetworkGameController] Client connected: " +
+        $"ClientId={clientId}, " +
+        $"CurrentConnectedCount={count}"
+    );
 
         TryStartGameIfReady();
     }
 
     private void HandleClientDisconnected(ulong clientId)
     {
-        Debug.Log($"[NetworkGameController] Client disconnected: {clientId}");
-
         if (!IsServer)
             return;
+
+        ulong localClientId = NetworkManager.Singleton.LocalClientId;
+
+        int connectedCount =
+        NetworkManager.Singleton.ConnectedClientsIds.Count;
+
+        Debug.Log(
+        $"[NetworkGameController] Client disconnected. " +
+        $"DisconnectedClient={clientId}, " +
+        $"LocalClient={localClientId}, " +
+        $"ConnectedCount={connectedCount}, " +
+        $"HasGameStarted={hasGameStarted}, " +
+        $"State={State.Value}, " +
+        $"IsServer={IsServer}, " +
+        $"WhiteClient={whiteClientId}, " +
+        $"BlackClient={blackClientId}"
+    );
+
+        if (isLeavingSession)
+        {
+            Debug.Log(
+                "[NetworkGameController] Ignoring disconnect because " +
+                "the local session is being left."
+            );
+
+            return;
+        }
 
         if (!hasGameStarted)
         {
@@ -143,12 +244,6 @@ public class NetworkGameController : NetworkBehaviour
         if (!IsServer)
             return;
 
-        if (hasGameStarted)
-        {
-            Debug.Log("[NetworkGameController] TryStartGameIfReady ignored. Game already started.");
-            return;
-        }
-
         if (NetworkManager.Singleton == null)
         {
             Debug.LogError("[NetworkGameController] Cannot start game. NetworkManager is null.");
@@ -157,13 +252,74 @@ public class NetworkGameController : NetworkBehaviour
 
         int connectedCount = NetworkManager.Singleton.ConnectedClientsIds.Count;
 
+        Debug.Log(
+        $"[NetworkGameController] TryStartGameIfReady. " +
+        $"ConnectedCount={connectedCount}, " +
+        $"HasGameStarted={hasGameStarted}, " +
+        $"State={State.Value}"
+    );
+
         if (connectedCount < 2)
         {
             Debug.Log($"[NetworkGameController] Waiting for players. Connected={connectedCount}/2");
             return;
         }
 
+        // Nếu đây là trận cũ đã kết thúc,
+        // cho phép bắt đầu một trận mới.
+        if (State.Value == MatchState.GameOver)
+        {
+            Debug.Log(
+                "[NetworkGameController] Previous game is over. " +
+                "A previous game has ended and both players are connected again. " +
+            "Resetting state for a new game."
+            );
+
+            ResetMatchState();
+        }
+
+        // Sau khi reset, nếu vẫn đang active thì không start lại.
+        if (hasGameStarted)
+        {
+            Debug.Log(
+                "[NetworkGameController] TryStartGameIfReady ignored. " +
+                "Game is already running."
+            );
+
+            return;
+        }
+
         AssignPlayersAndStartGame();
+    }
+
+    public void BeginSessionConnected()
+    {
+        isLeavingSession = false;
+    }
+
+    private void ResetMatchState()
+    {
+        Debug.Log("[NetworkGameController] Resetting match state.");
+
+        hasGameStarted = false;
+
+        whiteClientId = 0;
+        blackClientId = 0;
+
+        pendingCapture = default;
+        hasPendingCapture = false;
+
+        attackerChoice = BattleChoice.None;
+        defenderChoice = BattleChoice.None;
+
+        hasAttackerChosen = false;
+        hasDefenderChosen = false;
+
+        if (IsServer)
+        {
+            CurrentTurn.Value = PlayerSide.White;
+            State.Value = MatchState.WaitingForPlayers;
+        }
     }
 
     private void AssignPlayersAndStartGame()
@@ -534,6 +690,11 @@ public class NetworkGameController : NetworkBehaviour
             winnerColor,
             0
         );
+
+        Debug.Log(
+        $"[NetworkGameController] ForceGameOver. " +
+        $"Result={result}, Winner={winnerColor}"
+    );
 
         GameOverClientRpc(gameOverData);
     }

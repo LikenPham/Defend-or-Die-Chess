@@ -1,14 +1,27 @@
 using UnityEngine;
+using UnityEngine.InputSystem;
 
-public class NetworkTestInput : MonoBehaviour
+public sealed class NetworkTestInput : MonoBehaviour
 {
-    [SerializeField] private NetworkGameController networkGameController;
+    [SerializeField]
+    private NetworkGameController networkGameController;
 
     private void Update()
     {
-        if (Input.GetKeyDown(KeyCode.Alpha1))
+        Keyboard keyboard = Keyboard.current;
+
+        if (keyboard == null ||
+            networkGameController == null)
         {
-            Debug.Log("[NetworkTestInput] Test move e2 -> e4");
+            return;
+        }
+
+        // White: e2 -> e4
+        if (keyboard.digit1Key.wasPressedThisFrame)
+        {
+            Debug.Log(
+                "[NetworkTestInput] Test White e2 -> e4"
+            );
 
             networkGameController.TryMove(
                 new BoardPosition(4, 1),
@@ -16,26 +29,44 @@ public class NetworkTestInput : MonoBehaviour
             );
         }
 
-        if (Input.GetKeyDown(KeyCode.Alpha2))
+        // Black: d7 -> d5
+        if (keyboard.digit2Key.wasPressedThisFrame)
         {
-            Debug.Log("[NetworkTestInput] Test move e7 -> e5");
+            Debug.Log(
+                "[NetworkTestInput] Test Black d7 -> d5"
+            );
 
             networkGameController.TryMove(
-                new BoardPosition(4, 6),
-                new BoardPosition(4, 4)
+                new BoardPosition(3, 6),
+                new BoardPosition(3, 4)
             );
         }
 
-        if (Input.GetKeyDown(KeyCode.LeftArrow))
+        // White captures: e4 -> d5
+        if (keyboard.digit3Key.wasPressedThisFrame)
         {
-            Debug.Log("[NetworkTestInput] Submit battle Left");
-            networkGameController.SubmitBattleChoice(BattleChoice.Left);
+            Debug.Log(
+                "[NetworkTestInput] Test capture e4 -> d5"
+            );
+
+            networkGameController.TryMove(
+                new BoardPosition(4, 3),
+                new BoardPosition(3, 4)
+            );
         }
 
-        if (Input.GetKeyDown(KeyCode.RightArrow))
+        if (keyboard.leftArrowKey.wasPressedThisFrame)
         {
-            Debug.Log("[NetworkTestInput] Submit battle Right");
-            networkGameController.SubmitBattleChoice(BattleChoice.Right);
+            networkGameController.SubmitBattleChoice(
+                BattleChoice.Left
+            );
+        }
+
+        if (keyboard.rightArrowKey.wasPressedThisFrame)
+        {
+            networkGameController.SubmitBattleChoice(
+                BattleChoice.Right
+            );
         }
     }
 }

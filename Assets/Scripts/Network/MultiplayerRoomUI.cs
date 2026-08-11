@@ -1,16 +1,17 @@
 ﻿using TMPro;
+using Unity.Netcode;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 public sealed class MultiplayerRoomUI : MonoBehaviour
 {
     [Header("References")]
     [SerializeField] private MultiplayerSessionManager sessionManager;
+    [SerializeField] private NetworkGameController networkGameController;
 
-    [Header("Panels")]
-    [SerializeField] private GameObject mainMenuPanel;
-    [SerializeField] private GameObject multiplayerPanel;
-    [SerializeField] private GameObject roomInformationPanel;
+    [Header("Scene")]
+    [SerializeField] private string menuName;
 
     [Header("Room UI")]
     [SerializeField] private TMP_InputField joinCodeInput;
@@ -21,9 +22,15 @@ public sealed class MultiplayerRoomUI : MonoBehaviour
     [SerializeField] private Button createRoomButton;
     [SerializeField] private Button joinRoomButton;
     [SerializeField] private Button leaveRoomButton;
+    [SerializeField] private Button backButton;
 
     private void OnEnable()
     {
+        if (networkGameController != null)
+        {
+            networkGameController.OnGameStarted += HandleGameStarted;
+        }
+
         if (sessionManager == null)
             return;
 
@@ -37,6 +44,11 @@ public sealed class MultiplayerRoomUI : MonoBehaviour
 
     private void OnDisable()
     {
+        if (networkGameController != null)
+        {
+            networkGameController.OnGameStarted -= HandleGameStarted;
+        }
+
         if (sessionManager == null)
             return;
 
@@ -48,36 +60,6 @@ public sealed class MultiplayerRoomUI : MonoBehaviour
         sessionManager.OnSessionLeft -= HandleSessionLeft;
     }
 
-    public void OpenMultiplayerPanel()
-    {
-        if (mainMenuPanel != null)
-            mainMenuPanel.SetActive(false);
-
-        if (multiplayerPanel != null)
-            multiplayerPanel.SetActive(true);
-
-        if (roomInformationPanel != null)
-            roomInformationPanel.SetActive(false);
-
-        SetStatus("Tạo phòng mới hoặc nhập mã để tham gia.");
-    }
-
-    public void CloseMultiplayerPanel()
-    {
-        if (sessionManager != null && sessionManager.HasActiveSession)
-        {
-            SetStatus("Hãy rời phòng trước khi quay lại menu.");
-            return;
-        }
-
-        if (multiplayerPanel != null)
-            multiplayerPanel.SetActive(false);
-
-        if (mainMenuPanel != null)
-            mainMenuPanel.SetActive(true);
-    }
-
-    // Hàm này được Unity Button gọi nên async void chấp nhận được.
     public async void OnCreateRoomClicked()
     {
         if (sessionManager == null)
@@ -91,7 +73,9 @@ public sealed class MultiplayerRoomUI : MonoBehaviour
         if (string.IsNullOrWhiteSpace(joinCode))
             return;
 
-        ShowRoomInformation(joinCode);
+        ShowRoomCode(joinCode);
+
+        SetStatus($"Đã tạo phòng. Đang chờ người chơi nhập mã {joinCode}.");
     }
 
     public async void OnJoinRoomClicked()
@@ -111,7 +95,7 @@ public sealed class MultiplayerRoomUI : MonoBehaviour
         if (!joined)
             return;
 
-        ShowRoomInformation(joinCode.Trim().ToUpperInvariant());
+        ShowRoomCode(joinCode.Trim().ToUpperInvariant());
     }
 
     public async void OnLeaveRoomClicked()
@@ -119,21 +103,17 @@ public sealed class MultiplayerRoomUI : MonoBehaviour
         if (sessionManager == null)
             return;
 
-        await sessionManager.LeaveRoomAsync();
-    }
+        bool success = await sessionManager.LeaveRoomAsync();
 
-    private void ShowRoomInformation(string joinCode)
-    {
-        if (roomInformationPanel != null)
-            roomInformationPanel.SetActive(true);
-
-        if (roomCodeText != null)
-            roomCodeText.text = $"ROOM CODE: {joinCode}";
+        if (success)
+        {
+            // UI xử lý sau khi leave thành công nếu cần
+        }
     }
 
     private void HandleJoinCodeCreated(string joinCode)
     {
-        ShowRoomInformation(joinCode);
+        ShowRoomCode(joinCode);
     }
 
     private void HandleStatusChanged(string message)
@@ -146,6 +126,17 @@ public sealed class MultiplayerRoomUI : MonoBehaviour
         SetStatus(message);
     }
 
+    private void HandleGameStarted(GameStartData data)
+    {
+        ulong localClientId = NetworkManager.Singleton.LocalClientId;
+
+        PlayerSide localSide = localClientId == data.WhiteClientId
+            ? PlayerSide.White
+            : PlayerSide.Black;
+
+        SetStatus($"Đã đủ 2 người. Bạn là {localSide}.");
+    }
+
     private void HandleBusyChanged(bool isBusy)
     {
         if (createRoomButton != null)
@@ -156,24 +147,53 @@ public sealed class MultiplayerRoomUI : MonoBehaviour
 
         if (leaveRoomButton != null)
             leaveRoomButton.interactable = !isBusy;
+
+        if (backButton != null)
+            backButton.interactable = !isBusy;
     }
 
     private void HandleSessionJoined()
     {
-        if (roomInformationPanel != null)
-            roomInformationPanel.SetActive(true);
+        if (createRoomButton != null)
+            createRoomButton.interactable = false;
+
+        if (joinRoomButton != null)
+            joinRoomButton.interactable = false;
+
+        if (joinCodeInput != null)
+            joinCodeInput.interactable = false;
+
+        if (leaveRoomButton != null)
+            leaveRoomButton.interactable = true;
     }
 
     private void HandleSessionLeft()
     {
-        if (roomInformationPanel != null)
-            roomInformationPanel.SetActive(false);
-
         if (roomCodeText != null)
             roomCodeText.text = "ROOM CODE: ------";
 
         if (joinCodeInput != null)
+        {
             joinCodeInput.text = string.Empty;
+            joinCodeInput.interactable = true;
+        }
+
+        if (createRoomButton != null)
+            createRoomButton.interactable = true;
+
+        if (joinRoomButton != null)
+            joinRoomButton.interactable = true;
+
+        if (leaveRoomButton != null)
+            leaveRoomButton.interactable = false;
+
+        SetStatus("Đã rời phòng.");
+    }
+
+    private void ShowRoomCode(string joinCode)
+    {
+        if (roomCodeText != null)
+            roomCodeText.text = $"ROOM CODE: {joinCode}";
     }
 
     private void SetStatus(string message)
@@ -182,5 +202,27 @@ public sealed class MultiplayerRoomUI : MonoBehaviour
             statusText.text = message;
 
         Debug.Log($"[MultiplayerRoomUI] {message}");
+    }
+
+    public async void OnBackClicked()
+    {
+        if (sessionManager == null)
+        {
+            SceneManager.LoadScene(menuName);
+            return;
+        }
+
+        if (sessionManager.HasActiveSession)
+        {
+            bool leftSuccessfully = await sessionManager.LeaveRoomAsync();
+
+            if (!leftSuccessfully)
+            {
+                SetStatus("Không thể rời phòng. Chưa thể quay lại menu.");
+                return;
+            }
+        }
+
+        SceneManager.LoadScene(menuName);
     }
 }
