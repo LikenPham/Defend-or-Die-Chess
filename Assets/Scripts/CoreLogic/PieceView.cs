@@ -12,4 +12,8 @@ public class PieceView : MonoBehaviour
         PieceType = data.Type;
         PieceColor = data.Color;
     }
+    public void UpdatePieceType(PieceType newType)
+    {
+        PieceType = newType;
+    }
 }

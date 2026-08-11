@@ -114,4 +114,15 @@ public class ChessBoard
 
         return 0;
     }
+    public ChessBoard Clone()
+    {
+        ChessBoard clone = new ChessBoard();
+
+        foreach (PieceData piece in pieces)
+        {
+            clone.pieces.Add(piece);
+        }
+
+        return clone;
+    }
 }

@@ -4,7 +4,7 @@ using UnityEngine;
 public class PieceSpawner : MonoBehaviour
 {
     private Dictionary<byte, PieceView> pieceViews =
-    new Dictionary<byte, PieceView>();
+        new Dictionary<byte, PieceView>();
 
     [Header("Gameplay")]
     [SerializeField] private ChessGameService gameplay;
@@ -15,7 +15,7 @@ public class PieceSpawner : MonoBehaviour
     [Header("Parent")]
     [SerializeField] private Transform pieceParent;
 
-    // Prefab trắng
+    // White
     [Header("White")]
     [SerializeField] private GameObject whiteKing;
     [SerializeField] private GameObject whiteQueen;
@@ -24,7 +24,7 @@ public class PieceSpawner : MonoBehaviour
     [SerializeField] private GameObject whiteKnight;
     [SerializeField] private GameObject whitePawn;
 
-    // Prefab đen
+    // Black
     [Header("Black")]
     [SerializeField] private GameObject blackKing;
     [SerializeField] private GameObject blackQueen;
@@ -38,13 +38,21 @@ public class PieceSpawner : MonoBehaviour
         SpawnPieces();
     }
 
-    private void SpawnPieces()
+    // ============================================
+    // SPAWN
+    // ============================================
+
+    public void SpawnPieces()
     {
-        List<PieceData> pieces = gameplay.CreateBoardSnapshot();
+        List<PieceData> pieces =
+            gameplay.CreateBoardSnapshot();
 
         foreach (PieceData piece in pieces)
         {
-            SpawnPiece(piece);
+            if (piece.IsAlive)
+            {
+                SpawnPiece(piece);
+            }
         }
     }
 
@@ -54,11 +62,17 @@ public class PieceSpawner : MonoBehaviour
 
         if (prefab == null)
         {
-            Debug.LogError("Missing prefab: " + data.Type);
+            Debug.LogError(
+                "Missing prefab: " + data.Type
+            );
+
             return;
         }
 
-        Vector3 position = boardManager.GetWorldPosition(data.Position);
+        Vector3 position =
+            boardManager.GetWorldPosition(
+                data.Position
+            );
 
         GameObject obj = Instantiate(
             prefab,
@@ -67,11 +81,92 @@ public class PieceSpawner : MonoBehaviour
             pieceParent
         );
 
-        PieceView view = obj.GetComponent<PieceView>();
+        PieceView view =
+            obj.GetComponent<PieceView>();
+
+        if (view == null)
+        {
+            Debug.LogError(
+                "Piece prefab does not have PieceView!"
+            );
+
+            Destroy(obj);
+            return;
+        }
 
         view.Initialize(data);
 
-        pieceViews.Add(data.Id, view);
+        pieceViews[data.Id] = view;
+    }
+
+    // ============================================
+    // RESET BOARD
+    // ============================================
+
+    public void ResetBoard()
+    {
+        Debug.Log("========== RESET BOARD ==========");
+
+        // Xóa tất cả object con trong PieceParent
+        if (pieceParent != null)
+        {
+            Debug.Log(
+                "PieceParent children BEFORE: " +
+                pieceParent.childCount
+            );
+
+            for (int i = pieceParent.childCount - 1; i >= 0; i--)
+            {
+                GameObject obj = pieceParent.GetChild(i).gameObject;
+
+                Debug.Log(
+                    "Destroying: " + obj.name
+                );
+
+                Destroy(obj);
+            }
+        }
+        else
+        {
+            Debug.LogError(
+                "PieceSpawner: pieceParent = NULL!"
+            );
+        }
+
+        // Xóa dictionary
+        pieceViews.Clear();
+
+        // Đợi 1 frame rồi spawn lại
+        StartCoroutine(RespawnNextFrame());
+    }
+    private System.Collections.IEnumerator RespawnNextFrame()
+    {
+        yield return null;
+
+        Debug.Log(
+            "========== SPAWN NEW BOARD =========="
+        );
+
+        List<PieceData> pieces =
+            gameplay.CreateBoardSnapshot();
+
+        Debug.Log(
+            "Pieces in ChessBoard: " +
+            pieces.Count
+        );
+
+        foreach (PieceData piece in pieces)
+        {
+            if (piece.IsAlive)
+            {
+                SpawnPiece(piece);
+            }
+        }
+
+        Debug.Log(
+            "PieceParent children AFTER: " +
+            pieceParent.childCount
+        );
     }
 
     private GameObject GetPrefab(PieceData piece)
@@ -128,31 +223,101 @@ public class PieceSpawner : MonoBehaviour
 
     public PieceView GetPieceView(byte id)
     {
-        if (pieceViews.TryGetValue(id, out PieceView view))
+        if (pieceViews.TryGetValue(
+            id,
+            out PieceView view))
+        {
             return view;
+        }
 
         return null;
     }
 
-    public void MovePiece(byte id, BoardPosition position)
+    public void MovePiece(
+        byte id,
+        BoardPosition position)
     {
-        PieceView view = GetPieceView(id);
+        PieceView view =
+            GetPieceView(id);
 
         if (view == null)
+            return;
+
+        PieceData? data =
+            gameplay.GetPieceById(id);
+
+        if (!data.HasValue)
             return;
 
         view.transform.position =
-            BoardManager.Instance.GetWorldPosition(position);
+            boardManager.GetWorldPosition(
+                position
+            );
+
+        if (view.PieceType != data.Value.Type)
+        {
+            UpdatePieceModel(
+                data.Value
+            );
+        }
     }
+
     public void RemovePiece(byte id)
     {
-        PieceView view = GetPieceView(id);
+        PieceView view =
+            GetPieceView(id);
 
         if (view == null)
             return;
 
-        Destroy(view.gameObject);
-
         pieceViews.Remove(id);
+
+        Destroy(view.gameObject);
+    }
+
+    public void UpdatePieceModel(PieceData data)
+    {
+        PieceView oldView =
+    GetPieceView(data.Id);
+
+        if (oldView == null)
+            return;
+
+        Vector3 position =
+            oldView.transform.position;
+
+        Quaternion rotation =
+            oldView.transform.rotation;
+
+        GameObject prefab =
+            GetPrefab(data);
+
+        if (prefab == null)
+        {
+            Debug.LogError(
+                "Missing prefab: " + data.Type
+            );
+
+            return;
+        }
+
+        pieceViews.Remove(data.Id);
+
+        Destroy(oldView.gameObject);
+
+        GameObject newObject =
+            Instantiate(
+                prefab,
+                position,
+                rotation,
+                pieceParent
+            );
+
+        PieceView newView =
+            newObject.GetComponent<PieceView>();
+
+        newView.Initialize(data);
+
+        pieceViews.Add(data.Id, newView);
     }
 }
