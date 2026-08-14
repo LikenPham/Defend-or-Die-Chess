@@ -6,7 +6,11 @@ public class MainMenuManager : MonoBehaviour
     // Nhập đúng tên Scene bàn cờ của bạn vào đây (Ví dụ: "Dai" hoặc "Quan")
     public string gameSceneName = "Dai";
 
-    public void PlayGame()
+    public void PlaySingGame()
+    {
+        SceneManager.LoadScene(gameSceneName);
+    }
+    public void PlayOnlGame()
     {
         SceneManager.LoadScene(gameSceneName);
     }
